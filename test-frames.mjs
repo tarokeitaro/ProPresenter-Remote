@@ -2,6 +2,7 @@
 // Run: node test-frames.mjs
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
+import { createServer } from 'node:http';
 
 const src = readFileSync(new URL('./docs/index.html', import.meta.url), 'utf8');
 const body = src.match(/function\* objects\(buf\) \{[\s\S]*?\n\}/)[0];
@@ -417,6 +418,85 @@ assert.ok(/#err:empty \{ display:none/.test(conn),
 assert.ok(/btoa\(user \+ ':' \+ pass\)/.test(conn), 'credentials are sent as HTTP Basic');
 assert.ok(!/localStorage[^\n]*pass/.test(conn),
   'the raw password is not stored under its own key');
+
+// --- connection probe ------------------------------------------------------
+// Without a handshake the form hands over to a stream that can only fail, and
+// the operator reads "reconnecting…" on a page that was never connected. The
+// real probe() is pulled out of the page and run against fake servers below,
+// so every branch is exercised rather than pattern-matched.
+// indexOf returns -1 for a missing needle, and -1 is less than any index, so
+// an ordering assertion has to prove both ends exist before comparing them.
+const inOrder = (first, second, msg) => {
+  const a = conn.indexOf(first);
+  const b = conn.indexOf(second);
+  assert.notEqual(a, -1, msg + ' (missing: ' + first + ')');
+  assert.notEqual(b, -1, msg + ' (missing: ' + second + ')');
+  assert.ok(a < b, msg);
+};
+inOrder('await probe(c)', 'conn = c;',
+  'saveConn() commits the connection only after the probe succeeds');
+inOrder('function start()', 'probe(conn).then(start',
+  'a saved connection is re-checked at load, not trusted');
+assert.ok(!/^\s*if \(conn\?\.host\) start\(\);/m.test(conn),
+  'load never calls start() directly on a stale saved connection');
+for (const phrase of ['Preferences > Network', 'same Wi-Fi', 'not ProPresenter'])
+  assert.ok(conn.includes(phrase), 'the failure text names a cause: ' + phrase);
+
+const probeStart = conn.indexOf('async function probe(');
+const probeSrc = conn.slice(probeStart, conn.indexOf('\n}', probeStart) + 2);
+assert.ok(probeSrc.includes('api_version'), 'the probe verifies it is ProPresenter');
+assert.ok(/AbortSignal\.timeout/.test(probeSrc), 'the probe cannot hang forever');
+// fetch() in Node rejects the non-standard init key the browser needs.
+const probe = new Function(
+  probeSrc.replace(/targetAddressSpace: 'local',\s*/, '') + '; return probe;')();
+
+const serve = (handler) => new Promise((res) => {
+  const s = createServer(handler);
+  s.listen(0, '127.0.0.1', () => res({ s, port: s.address().port }));
+});
+const probeErr = async (c, ms) => {
+  try { await probe(c, ms); return null; } catch (e) { return e.message; }
+};
+
+for (const [name, handler, want] of [
+  ['live ProPresenter', (q, r) => r.end('{"name":"PC","api_version":"v1"}'), null],
+  ['password rejected', (q, r) => { r.statusCode = 401; r.end(); }, 'auth'],
+  ['forbidden', (q, r) => { r.statusCode = 403; r.end(); }, 'auth'],
+  ['server error', (q, r) => { r.statusCode = 500; r.end(); }, 'status 500'],
+  ['wrong port, some app', (q, r) => r.end('{"hello":"world"}'), 'not propresenter'],
+  ['wrong port, a router', (q, r) => r.end('<html>login</html>'), 'not propresenter'],
+]) {
+  const { s, port } = await serve(handler);
+  const got = await probeErr({ host: '127.0.0.1', port, auth: '' });
+  s.close();
+  assert.equal(got, want, name + ': expected ' + want + ', got ' + got);
+}
+
+const hung = await serve(() => {});
+const t0 = Date.now();
+let hungErr;
+try { await probe({ host: '127.0.0.1', port: hung.port, auth: '' }, 300); }
+catch (e) { hungErr = e.name; }
+hung.s.close();
+assert.equal(hungErr, 'TimeoutError', 'a server that never answers times out');
+assert.ok(Date.now() - t0 < 2000, 'the timeout fires on time');
+
+let refused;
+// Port 9 (discard) is reserved and never listening.
+try { await probe({ host: '127.0.0.1', port: 9, auth: '' }, 1000); }
+catch (e) { refused = e.constructor.name; }
+assert.equal(refused, 'TypeError', 'nothing listening surfaces as a TypeError');
+
+let sentAuth;
+const hdr = await serve((q, r) => {
+  sentAuth = q.headers.authorization;
+  r.end('{"api_version":"v1"}');
+});
+await probe({ host: '127.0.0.1', port: hdr.port, auth: '' });
+assert.equal(sentAuth, undefined, 'no auth header when the fields are empty');
+await probe({ host: '127.0.0.1', port: hdr.port, auth: 'YWI6Y2Q=' });
+assert.equal(sentAuth, 'Basic YWI6Y2Q=', 'sends Basic auth when given');
+hdr.s.close();
 
 // --- setup overlay ---------------------------------------------------------
 // The control page must not be rebuilt or reflowed by the setup form: the form

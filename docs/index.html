@@ -106,7 +106,10 @@
   #setup i { font-style:normal; color:#8a8a8a; }
   #setup input { padding:12px; font-size:1rem; border-radius:8px; border:1px solid #444;
                  background:#111; color:#eee; }
-  #setup-err { color:#f77; font-size:.85rem; margin:0; min-height:1.2em; }
+  #setup-err { color:#f77; font-size:.85rem; margin:0; min-height:1.2em; line-height:1.4; }
+  /* Progress, not failure: red here would read as a connection that already broke. */
+  #setup-err.info { color:#aaa; }
+  #setup button[disabled] { opacity:.6; cursor:progress; }
   #lan-note { color:#f90; font-size:.85rem; margin:0; line-height:1.4; }
   .minor { font-size:.8rem; color:#8a8a8a; background:#1b1b1b; padding:14px; min-height:44px; }
 </style>
@@ -143,7 +146,7 @@
   <label>User <i>(optional)</i><input id="c-user" autocomplete="username"></label>
   <label>Password <i>(optional)</i><input id="c-pass" type="password"
          autocomplete="current-password"></label>
-  <button class="big" onclick="saveConn()">Connect</button>
+  <button class="big" id="connect" onclick="saveConn()">Connect</button>
   <p id="lan-note" hidden>Your browser cannot reach a local address from this page.
      Open the remote from the church machine instead, or use Chrome on Android.</p>
   <p id="setup-err"></p>
@@ -575,18 +578,67 @@ async function run() {
 }
 
 /* ---- connection setup ---- */
-function saveConn() {
-  const host = $('#c-host').value.trim();
+
+// Cheapest endpoint that proves it is ProPresenter and not just something
+// listening on the port. Unlike /v1/* it needs no layer to be active.
+async function probe(c, ms = 4000) {
+  const r = await fetch('http://' + c.host + ':' + c.port + '/version', {
+    targetAddressSpace: 'local',
+    signal: AbortSignal.timeout(ms),
+    headers: c.auth ? { authorization: 'Basic ' + c.auth } : {},
+  });
+  if (r.status === 401 || r.status === 403) throw new Error('auth');
+  if (!r.ok) throw new Error('status ' + r.status);
+  const d = await r.json().catch(() => null);
+  if (!d?.api_version) throw new Error('not propresenter');
+  return d;
+}
+
+// Without this the form hands over to a stream that can only fail, and the
+// operator reads "reconnecting…" on a control page that was never connected.
+async function saveConn() {
+  const host = $('#c-host').value.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '');
   const port = Number($('#c-port').value.trim());
   const user = $('#c-user').value;
   const pass = $('#c-pass').value;
-  if (!host) return void ($('#setup-err').textContent = 'IP address is required.');
-  if (!(port > 0 && port < 65536))
-    return void ($('#setup-err').textContent = 'Port must be between 1 and 65535.');
+  const say = (m) => void (($('#setup-err').textContent = m),
+                            $('#setup-err').classList.remove('info'));
+
+  if (!host) return say('IP address is required.');
+  if (/[/\s]/.test(host)) return say('Enter the IP address only, like 192.168.1.10.');
+  if (!(port > 0 && port < 65536)) return say('Port must be between 1 and 65535.');
 
   // The vendor API documents no authentication at all, so Basic is a guess that
   // costs nothing when the fields are left empty.
-  conn = { host, port, auth: user || pass ? btoa(user + ':' + pass) : '' };
+  const c = { host, port, auth: user || pass ? btoa(user + ':' + pass) : '' };
+  const btn = $('#connect');
+  const was = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  say('Looking for ProPresenter at ' + host + ':' + port + '…');
+  $('#setup-err').classList.add('info');
+  const where = host + ':' + port;
+  try {
+    await probe(c);
+  } catch (e) {
+    if (e.name === 'TimeoutError' || e.name === 'AbortError')
+      return say('No answer from ' + where + ' after 4 seconds. Check the port in '
+               + 'Preferences > Network, and that this device is on the same Wi-Fi.');
+    if (e.message === 'auth')
+      return say('ProPresenter is there but rejected the user and password.');
+    if (e.message === 'not propresenter')
+      return say('Something answered at ' + where + ', but it is not ProPresenter. '
+               + 'Check the port shown in Preferences > Network.');
+    if (e instanceof TypeError)
+      return say('Could not reach ' + where + '. Check the IP address, and allow '
+               + 'local network access if the browser asked.');
+    return say('ProPresenter answered with an error (' + e.message + ').');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = was;
+  }
+
+  conn = c;
   try { localStorage.setItem(KEY, JSON.stringify(conn)); } catch {}
   start();
 }
@@ -612,6 +664,7 @@ function forgetConn() {
 function openSetup() {
   $('#setup-wrap').hidden = false;
   $('#setup-err').textContent = '';
+  $('#setup-err').classList.remove('info');
   if (conn?.host) { $('#c-host').value = conn.host; $('#c-port').value = conn.port; }
   else $('#c-port').value ||= '56386';
 }
@@ -631,8 +684,17 @@ if (location.protocol === 'https:' &&
     !('targetAddressSpace' in Request.prototype) &&
     $('#lan-note')) $('#lan-note').hidden = false;
 
-if (conn?.host) start();
-else openSetup();
+// A saved connection can be stale: ProPresenter closed, the machine renumbered
+// by DHCP, a different Wi-Fi. Check before handing over to the control page.
+if (conn?.host) {
+  openSetup();
+  $('#setup-err').textContent = 'Reconnecting to ' + conn.host + '…';
+  $('#setup-err').classList.add('info');
+  probe(conn).then(start, () => {
+    $('#setup-err').textContent = 'Could not reach ' + conn.host + ':' + conn.port
+      + ' this time. Check ProPresenter is open, then tap Connect.';
+  });
+} else openSetup();
 </script>
 </body>
 </html>
