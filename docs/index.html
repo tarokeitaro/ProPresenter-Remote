@@ -18,6 +18,8 @@
   button { padding:22px; font-size:1.1rem; border:0; border-radius:12px;
            background:#2a2a2a; color:#eee; cursor:pointer; }
   button:active { background:#444; }
+  button[disabled] { opacity:.45; cursor:not-allowed; }
+  button[disabled]:active { background:#2a2a2a; }
   /* Blue, so the ring never reads as the green "live" or amber "cleared" state.
      7.96:1 on the button fill, 10.47:1 on the page. */
   :focus-visible { outline:3px solid #6cf; outline-offset:2px; }
@@ -225,8 +227,9 @@
   <!-- "active" is the presentation on screen, where /v1/trigger/* follows the
        playlist cursor instead and mis-fires after jumping songs. Trade-off:
        these stay inside the song and will not cross into the next one. -->
-  <button class="big" onclick="go('/v1/presentation/active/previous/trigger')">◀ Prev</button>
-  <button class="big" onclick="go('/v1/presentation/active/next/trigger')">Next ▶</button>
+  <button class="big" id="prev"
+          onclick="go('/v1/presentation/active/previous/trigger')">◀ Prev</button>
+  <button class="big" id="next-btn" onclick="slideNext()">Next ▶</button>
 </div>
 
 <!-- Clearing blanks the congregation's screen, so it takes a second tap. -->
@@ -463,9 +466,37 @@ const UNKNOWN_INDEX = 0xffffffff;
 // is held, live updates must not pull the grid back to the song on screen.
 let previewUuid = '';
 
+// "active" means the presentation on screen, which is still the previous song
+// while a preview is held, so active/next would advance that one instead.
+// Opening the previewed song uses the same per-uuid trigger as the lyric grid.
+// Caveat: index 0 is the document's first slide, not the arrangement's — the
+// API exposes no arrangement, so a song starting mid-document opens at its top.
+function slideNext() {
+  go(previewUuid
+    ? '/v1/presentation/' + previewUuid + '/0/trigger'
+    : '/v1/presentation/active/next/trigger');
+}
+
+function endPreview() {
+  previewUuid = '';
+  document.body.classList.remove('preview');
+  $('#prev').disabled = false;
+  $('#next-btn').textContent = 'Next ▶';
+}
+
 function preview(uuid) {
+  // Stepping back to the song already on screen cancels the preview rather
+  // than holding one: nothing changes in ProPresenter, so no index frame
+  // arrives, and waiting for one would leave Prev disabled and the grid stuck
+  // on a song the operator has already left.
+  if (uuid === slideUuid) { endPreview(); syncIndex(); return; }
   previewUuid = uuid;
   document.body.classList.add('preview');
+  // There is no previous slide in a song that has not started, and the active
+  // one is still the song on screen, so Prev would quietly rewind that instead.
+  $('#prev').disabled = true;
+  // Next does something else here, so it says so rather than looking the same.
+  $('#next-btn').textContent = 'Start song ▶';
   loadSong(uuid).then(() => {
     slideIndex = -1;
     markSlide();
@@ -482,8 +513,7 @@ function applyIndex(d) {
   slideUuid = p.presentation_id.uuid;
   // A preview is dropped as soon as the previewed song is the one on screen.
   if (previewUuid && previewUuid !== slideUuid) return;
-  previewUuid = '';
-  document.body.classList.remove('preview');
+  endPreview();
   // playlist/active.item lags a frame behind when jumping between songs, so the
   // title comes from the index frame, which names the presentation accurately.
   if (p.presentation_id.name) $('#song-name').textContent = p.presentation_id.name;
