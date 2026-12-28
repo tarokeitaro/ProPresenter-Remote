@@ -241,6 +241,15 @@ function previewState() {
   };
 }
 
+// Stepping back onto the song on screen must cancel the preview, not hold
+// one. No index frame arrives for a song already playing, so a preview held
+// here would strand Prev disabled and the grid on a song already left.
+const pvSrc = readFileSync(new URL('./docs/index.html', import.meta.url), 'utf8');
+assert.ok(/if \(uuid === slideUuid\) \{ endPreview\(\); syncIndex\(\); return; \}/.test(pvSrc),
+  'returning to the song on screen cancels the preview');
+inOrder(pvSrc, 'function endPreview()', 'if (uuid === slideUuid)',
+  'the cancel path reuses the same teardown the live update uses');
+
 const pv = previewState();
 pv.live('song-A');
 assert.equal(pv.grid, 'song-A');
@@ -313,10 +322,39 @@ assert.ok(/body\.cleared #groups button\.on \{ box-shadow:0 0 0 3px #f90/.test(c
 // Known trade-off: "active" stays inside the song, so Next will NOT cross into
 // the next song at the end — the operator taps the next song instead.
 const nav2 = readFileSync(new URL('./docs/index.html', import.meta.url), 'utf8');
-assert.ok(/go\('\/v1\/presentation\/active\/next\/trigger'\)/.test(nav2), 'Next uses active');
+assert.ok(/'\/v1\/presentation\/active\/next\/trigger'/.test(nav2), 'Next uses active');
 assert.ok(/go\('\/v1\/presentation\/active\/previous\/trigger'\)/.test(nav2), 'Prev uses active');
 assert.ok(!/go\('\/v1\/trigger\/next'\)/.test(nav2), 'Next no longer follows the cursor');
 assert.ok(!/go\('\/v1\/trigger\/previous'\)/.test(nav2), 'Prev no longer follows the cursor');
+
+// While a preview is held, "active" is still the PREVIOUS song, so active/next
+// advances that one and the previewed song never opens. Next then has to
+// trigger the previewed song by uuid instead, exactly as the lyric grid does.
+const nextTarget = (previewUuid) => previewUuid
+  ? '/v1/presentation/' + previewUuid + '/0/trigger'
+  : '/v1/presentation/active/next/trigger';
+assert.equal(nextTarget(''), '/v1/presentation/active/next/trigger',
+  'no preview: Next continues the song on screen');
+assert.equal(nextTarget('song-B'), '/v1/presentation/song-B/0/trigger',
+  'previewing: Next opens the previewed song instead of advancing the old one');
+assert.ok(nav2.includes("? '/v1/presentation/' + previewUuid + '/0/trigger'") &&
+  nav2.includes("'/v1/presentation/active/next/trigger'"),
+  'the page branches on previewUuid the same way the model above does');
+assert.ok(/<button class="big" id="next-btn" onclick="slideNext\(\)">/.test(nav2),
+  'Next goes through slideNext(), not a hardcoded active trigger');
+// Prev has nothing to go back to in a song that has not started, and "active"
+// is still the song on screen, so it would quietly rewind that one.
+inOrder(nav2, 'previewUuid = uuid;', "$('#prev').disabled = true;",
+  'previewing disables Prev');
+inOrder(nav2, "previewUuid = '';", "$('#prev').disabled = false;",
+  'dropping the preview re-enables Prev');
+assert.ok(/button\[disabled\] \{ opacity:[.\d]+; cursor:not-allowed; \}/.test(nav2),
+  'a disabled button looks disabled, not merely unresponsive');
+// Same position, different action: the label says so rather than looking identical.
+assert.ok(/\$\('#next-btn'\)\.textContent = 'Start song ▶';/.test(nav2),
+  'Next renames itself while previewing');
+assert.ok(/\$\('#next-btn'\)\.textContent = 'Next ▶';/.test(nav2),
+  'the label goes back once the preview clears');
 
 // The "Next" label must follow the buttons, not the cursor, or it predicts a
 // slide the buttons will never show.
@@ -361,20 +399,55 @@ assert.equal(st.step(-1), 's1', 'stops at the start instead of wrapping');
 // A song outside the playlist (triggered from the library) must not throw.
 assert.equal(songStepper(STEP_PL, 'gone').step(1), 's1', 'unknown song falls back to the first');
 
+// Stepping away and back, which is how an operator corrects a mis-tap. The
+// grid cursor moves on every step, so the way back is never blocked, and
+// landing on the song still on screen ends the preview instead of holding one.
+function previewNav(list, onScreen) {
+  let grid = onScreen, held = '';
+  const goTo = (u) => {
+    grid = u;
+    held = u === onScreen ? '' : u;
+  };
+  return {
+    step(d) { const to = list[list.indexOf(grid) + d]; if (to) goTo(to); return this; },
+    tap(u) { goTo(u); return this; },
+    get grid() { return grid; },
+    get previewing() { return held !== ''; },
+    get prevEnabled() { return held === ''; },
+  };
+}
+
+const pn = previewNav(STEP_PL, 's1');
+assert.equal(pn.step(1).grid, 's2', 'Next song moves the grid forward');
+assert.ok(pn.previewing && !pn.prevEnabled, 'previewing s2 disables Prev');
+assert.equal(pn.step(-1).grid, 's1', 'Prev song steps back from the previewed song');
+assert.ok(!pn.previewing && pn.prevEnabled,
+  'stepping back onto the song on screen ends the preview and frees Prev');
+assert.equal(previewNav(STEP_PL, 's1').step(1).tap('s1').grid, 's1',
+  'tapping the playing song in the list gets back to it too');
+assert.ok(!previewNav(STEP_PL, 's1').step(1).tap('s1').previewing,
+  'and that tap ends the preview rather than holding one');
+assert.equal(previewNav(STEP_PL, 's1').step(1).step(1).grid, 's3',
+  'stepping twice keeps moving, it does not stick on the first previewed song');
+
 const br = readFileSync(new URL('./docs/index.html', import.meta.url), 'utf8');
 assert.ok(/onclick="songStep\(1\)"/.test(br) && /onclick="songStep\(-1\)"/.test(br),
   'song stepper buttons are wired');
+// songStep walks from the grid's song, not the one on screen, or the second
+// step would bounce back to the playing song every time.
+assert.ok(/b\.dataset\.uuid === songUuid/.test(br) && !/b\.dataset\.uuid === slideUuid/.test(br),
+  'the stepper walks from the song in the grid');
 // Match a call, not the comment that records the endpoint as a known dead end.
 assert.ok(!/go\([^)]*\/focus'/.test(br), 'no focus endpoint is called');
-assert.ok(br.indexOf('songStep(1)') < br.indexOf('/v1/presentation/active/next/trigger'),
+inOrder(br, 'songStep(1)', 'id=\"next-btn\"',
   'song buttons sit above the slide Prev/Next row');
 
 // Layout, top to bottom: song nav, slide nav, clear, transport, then the grid.
 // The maintainer moved the clear/transport rows above the chips so the controls
 // stay together and the chip grid does not push them off-screen.
 const order = (needle) => br.indexOf(needle);
-assert.ok(order('songStep(-1)') < order('/v1/presentation/active/previous/trigger'));
-assert.ok(order('/v1/presentation/active/next/trigger') < order('/v1/clear/layer/slide'));
+inOrder(br, 'songStep(-1)', 'id=\"prev\"', 'song row above the slide row');
+inOrder(br, 'id=\"next-btn\"', '/v1/clear/layer/slide', 'slide row above the clear row');
 assert.ok(order('/v1/clear/layer/media') < order('/v1/transport/presentation/play'));
 assert.ok(order('/v1/transport/presentation/pause') < order('id="groups"'),
   'transport row sits above the group chips');
@@ -426,13 +499,13 @@ assert.ok(!/localStorage[^\n]*pass/.test(conn),
 // so every branch is exercised rather than pattern-matched.
 // indexOf returns -1 for a missing needle, and -1 is less than any index, so
 // an ordering assertion has to prove both ends exist before comparing them.
-const inOrder = (src, first, second, msg) => {
+function inOrder(src, first, second, msg) {
   const a = src.indexOf(first);
   const b = src.indexOf(second);
   assert.notEqual(a, -1, msg + ' (missing: ' + first + ')');
   assert.notEqual(b, -1, msg + ' (missing: ' + second + ')');
   assert.ok(a < b, msg);
-};
+}
 inOrder(conn, 'await probe(c)', 'conn = c;',
   'saveConn() commits the connection only after the probe succeeds');
 inOrder(conn, 'function start()', 'probe(conn).then(start',
@@ -527,7 +600,7 @@ for (const [id, pane] of [['thumb', 0], ['slide', 0], ['next', 0], ['songs', 0],
                           ['groups', 1], ['slides', 1]])
   assert.ok(panes[pane].includes('id="' + id + '"'),
     '#' + id + ' belongs to pane ' + (pane + 1));
-for (const action of ['previous/trigger', 'next/trigger', 'clear/layer/slide',
+for (const action of ['previous/trigger', 'slideNext()', 'clear/layer/slide',
                       'transport/presentation/play', 'songStep(1)'])
   assert.ok(panes[1].includes(action) && !panes[0].includes(action),
     'the control is in the right-hand pane only: ' + action);
