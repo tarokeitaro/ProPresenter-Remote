@@ -60,3 +60,7 @@ accessibility and the two-tap guard on destructive controls.
   presentation, not the playlist cursor, which lags after jumping songs.
 - **The API exposes no arrangement**, so the slide grid follows library order
   and can mis-target under a custom arrangement.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
