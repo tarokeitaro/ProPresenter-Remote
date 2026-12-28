@@ -7,6 +7,18 @@ the same network can drive it, phone, tablet or laptop.
 Everything ships as one static page in `docs/`. The browser talks to
 ProPresenter directly, so there is no backend to run.
 
+## Screenshots
+
+Wide screens get two panes: what you are reading on the left, what you touch on
+the right. A phone gets the same controls in one column.
+
+![Tablet and desktop: preview, current slide and playlist on the left, song and
+slide controls with group chips and the lyric grid on the
+right](docs/screenshot-wide.webp)
+
+![Phone: preview, current slide, next lyric and the control buttons stacked in
+one column](docs/screenshot-phone.webp)
+
 ## Run it
 
 Any web server works. From a local machine:
