@@ -478,6 +478,24 @@ for (const f of linked) {
   assert.ok(iconExists(new URL('./docs/' + f, import.meta.url)),
     'linked icon is missing from docs/: ' + f);
 }
+// --- setup help ------------------------------------------------------------
+const shots = [...head.matchAll(/<img src="([\w.-]+\.webp)"/g)].map((m) => m[1]);
+assert.equal(shots.length, 2, 'the help panel shows both setup screenshots');
+for (const f of shots) {
+  assert.ok(iconExists(new URL('./docs/' + f, import.meta.url)),
+    'help screenshot is missing from docs/: ' + f);
+  // Without intrinsic size the panel reflows as each shot decodes.
+  const tag = head.slice(head.indexOf('"' + f + '"'));
+  assert.ok(/width="\d+" height="\d+"/.test(tag.slice(0, 120)),
+    'help screenshot declares its size: ' + f);
+  assert.ok(/alt="[^"]{20,}"/.test(tag.slice(0, 400)),
+    'help screenshot describes itself for a screen reader: ' + f);
+}
+assert.ok(head.indexOf('id="help"') < head.indexOf('id="c-host"'),
+  'the help panel sits above the connection fields');
+assert.ok(/<details id="help">/.test(head),
+  'help is collapsed by default, so it never blocks a repeat connection');
+
 assert.ok(/rel="manifest"/.test(head) && /rel="apple-touch-icon"/.test(head),
   'manifest and iOS home-screen icon are linked');
 assert.ok(/name="theme-color" content="#111111"/.test(head),

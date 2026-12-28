@@ -90,6 +90,18 @@
   #setup { display:grid; gap:12px; background:#1b1b1b; border-radius:12px; padding:16px;
            width:100%; max-width:380px; box-shadow:0 12px 40px #000; }
   #setup h2 { margin:0; font-size:1rem; }
+  /* The form heading doubles as the help toggle, so the panel opens from the
+     words the operator is already reading. */
+  #help { background:none; border-radius:0; padding:0; }
+  #help summary { display:flex; align-items:center; gap:8px; min-height:44px; }
+  #help summary::-webkit-details-marker { display:none; }
+  #help .q { display:grid; place-items:center; width:22px; height:22px; flex:0 0 auto;
+             border:1px solid #8a8a8a; border-radius:50%; color:#aaa; font-size:.8rem; }
+  #help[open] .q { background:#333; color:#eee; }
+  #help ol { margin:4px 0 0; padding-left:20px; color:#aaa; font-size:.85rem;
+             line-height:1.5; display:grid; gap:12px; }
+  #help img { display:block; width:100%; height:auto; margin-top:8px;
+              border:1px solid #444; border-radius:6px; }
   #setup label { display:grid; gap:4px; font-size:.85rem; color:#aaa; }
   #setup i { font-style:normal; color:#8a8a8a; }
   #setup input { padding:12px; font-size:1rem; border-radius:8px; border:1px solid #444;
@@ -110,7 +122,22 @@
 <!-- Overlays the control page, which stays mounted and dimmed underneath. -->
 <div id="setup-wrap" hidden>
 <div id="setup">
-  <h2>Connect to ProPresenter</h2>
+  <details id="help">
+    <summary><h2>Connect to ProPresenter</h2><span class="q" aria-hidden="true">?</span></summary>
+    <ol>
+      <li>In ProPresenter, open <b>ProPresenter &gt; Preferences &gt; Network</b>.
+        <img src="help-network-menu.webp" width="429" height="229"
+             alt="The ProPresenter menu open, with Preferences expanded and Network highlighted.">
+      </li>
+      <li>Tick <b>Enable Network</b>, note the <b>Port</b> and <b>IP Address</b>
+        shown there, then tick <b>Enable ProPresenter Remote</b>.
+        <img src="help-network-prefs.webp" width="420" height="312"
+             alt="The Network preferences pane with Enable Network and Enable ProPresenter Remote ticked, port 56386 and IP address 192.168.10.25.">
+      </li>
+      <li>Type that IP address and port below. Leave user and password empty
+        unless you ticked <b>Controller</b> or <b>Observer</b>.</li>
+    </ol>
+  </details>
   <label>IP address<input id="c-host" placeholder="192.168.1.10" inputmode="decimal"></label>
   <label>Port<input id="c-port" value="56386" inputmode="numeric"></label>
   <label>User <i>(optional)</i><input id="c-user" autocomplete="username"></label>
