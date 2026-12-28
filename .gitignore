@@ -1,0 +1,10 @@
+# Vendor API reference, kept locally. Redistributing Renewed Vision's docs
+# export in a public repo is a copyright risk.
+ProPresenter API.html
+
+# Personal operating guide and local tooling config, not part of the project.
+CLAUDE.md
+.claude/
+
+.DS_Store
+Thumbs.db

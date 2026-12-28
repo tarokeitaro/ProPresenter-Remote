@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProPresenter Remote</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<meta name="theme-color" content="#111111">
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; padding:16px; font:16px system-ui,sans-serif; background:#111; color:#eee;
+         display:grid; gap:12px; max-width:560px; margin-inline:auto; }
+  h1 { font-size:1.1rem; margin:0; color:#aaa; font-weight:500; }
+  button { padding:22px; font-size:1.1rem; border:0; border-radius:12px;
+           background:#2a2a2a; color:#eee; cursor:pointer; }
+  button:active { background:#444; }
+  /* Blue, so the ring never reads as the green "live" or amber "cleared" state.
+     7.96:1 on the button fill, 10.47:1 on the page. */
+  :focus-visible { outline:3px solid #6cf; outline-offset:2px; }
+  .danger.armed { background:#5a2020; color:#fff; outline:2px solid #f66; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .big { font-size:1.6rem; padding:34px; }
+  #now { display:grid; gap:2px; }
+  #playlist-name { font-size:.75rem; text-transform:uppercase; letter-spacing:.05em; color:#8a8a8a; }
+  #song-name { font-size:1.05rem; color:#eee; font-weight:600; }
+  #slide { min-height:3em; padding:12px; background:#1b1b1b; border-radius:12px;
+           white-space:pre-wrap; color:#9f9; }
+  #thumb { width:100%; aspect-ratio:16/9; object-fit:contain; background:#000;
+           border-radius:12px; display:block; }
+  #next { padding:12px; background:#1b1b1b; border-radius:12px;
+          white-space:pre-wrap; color:#888; font-size:.9rem; }
+  #next b { color:#8a8a8a; font-weight:500; display:block; font-size:.75rem;
+            text-transform:uppercase; letter-spacing:.05em; margin-bottom:4px; }
+  #groups { display:flex; flex-wrap:wrap; gap:8px; }
+  /* 14px padding, not 10px: the chips are the primary control now that
+     Prev/Next is unreliable, and they were the smallest targets on the page. */
+  #groups button { padding:14px 16px; font-size:.9rem; font-weight:600; border-radius:999px;
+                   border:2px solid transparent; min-height:44px; }
+  /* Colour alone cannot separate Verse 1-6 (all blues) or Chorus 1-4, so the
+     count, a ring and a dimmed "done" state carry the position instead. */
+  #groups button i { font-style:normal; font-weight:700; opacity:.75;
+                     font-variant-numeric:tabular-nums; }
+  #groups button.on { border-color:#fff; box-shadow:0 0 0 3px #3d6; }
+  #groups button.done { opacity:.45; }
+  #slides button::after { content:attr(data-pos); float:right; font-size:.7rem;
+                          opacity:.5; font-variant-numeric:tabular-nums; }
+  #slides { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:8px; }
+  #slides button { padding:10px; font-size:.8rem; text-align:left; line-height:1.3;
+                   border-left:4px solid transparent; min-height:48px; }
+  #slides button.on { outline:2px solid #3d6; background:#223; }
+  /* Cleared: the screen shows nothing, so hide what is no longer on it and
+     mark the standing slide amber instead of live green. */
+  /* Blacken rather than hide, so the frame keeps its space and nothing below
+     it jumps when the slide is cleared and restored. */
+  body.cleared #thumb { filter:brightness(0); }
+  body.cleared #slide { visibility:hidden; }
+  body.cleared #slides button.on { outline-color:#f90; background:#2a2416; }
+  body.cleared #groups button.on { box-shadow:0 0 0 3px #f90; }
+  /* Browsing ahead of the screen: say so, or the grid looks like what is live. */
+  body.preview #song-name::after { content:' · preview'; color:#f90; font-weight:600; }
+  body.preview #groups { outline:2px dashed #f90; outline-offset:6px; border-radius:12px; }
+  details { background:#1b1b1b; border-radius:12px; padding:12px; }
+  summary { cursor:pointer; color:#aaa; font-size:.9rem; }
+  #songs { display:grid; gap:8px; margin-top:12px; }
+  #songs button { padding:14px; font-size:.9rem; text-align:left; }
+  #songs button.on { background:#223; outline:2px solid #3d6; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  header h1 { margin:0; }
+  /* Top of the page: a failed fetch must be visible without scrolling. */
+  #err:empty { display:none; }
+  #err { color:#f77; font-size:.85rem; background:#2a1414; border:1px solid #633;
+         border-radius:8px; padding:8px 10px; }
+  #live { font-size:.75rem; color:#8a8a8a; white-space:nowrap; }
+  #live.up { color:#3d6; }
+  #live.down { color:#f90; }
+  /* The wrapper is a single grid child, so it must carry the body's own gap or
+     every control inside it collapses together. */
+  #remote { display:grid; gap:12px; }
+
+  /* The setup form sits over the control page rather than above it in the
+     flow, so the layout underneath never changes. */
+  #setup-wrap { position:fixed; inset:0; background:#000c; backdrop-filter:blur(2px);
+                display:grid; place-items:center; padding:16px; z-index:10;
+                overflow:auto; }
+  #setup-wrap[hidden] { display:none; }
+  #setup { display:grid; gap:12px; background:#1b1b1b; border-radius:12px; padding:16px;
+           width:100%; max-width:380px; box-shadow:0 12px 40px #000; }
+  #setup h2 { margin:0; font-size:1rem; }
+  #setup label { display:grid; gap:4px; font-size:.85rem; color:#aaa; }
+  #setup i { font-style:normal; color:#8a8a8a; }
+  #setup input { padding:12px; font-size:1rem; border-radius:8px; border:1px solid #444;
+                 background:#111; color:#eee; }
+  #setup-err { color:#f77; font-size:.85rem; margin:0; min-height:1.2em; }
+  #lan-note { color:#f90; font-size:.85rem; margin:0; line-height:1.4; }
+  .minor { font-size:.8rem; color:#8a8a8a; background:#1b1b1b; padding:14px; min-height:44px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ProPresenter Remote</h1>
+  <span id="live" class="down" aria-live="polite">not connected</span>
+</header>
+<!-- Errors sit at the top, under the title, so a failed fetch is seen at once. -->
+<div id="err" role="alert"></div>
+
+<!-- Overlays the control page, which stays mounted and dimmed underneath. -->
+<div id="setup-wrap" hidden>
+<div id="setup">
+  <h2>Connect to ProPresenter</h2>
+  <label>IP address<input id="c-host" placeholder="192.168.1.10" inputmode="decimal"></label>
+  <label>Port<input id="c-port" value="56386" inputmode="numeric"></label>
+  <label>User <i>(optional)</i><input id="c-user" autocomplete="username"></label>
+  <label>Password <i>(optional)</i><input id="c-pass" type="password"
+         autocomplete="current-password"></label>
+  <button class="big" onclick="saveConn()">Connect</button>
+  <p id="lan-note" hidden>Your browser cannot reach a local address from this page.
+     Open the remote from the church machine instead, or use Chrome on Android.</p>
+  <p id="setup-err"></p>
+</div>
+</div>
+
+<div id="remote">
+
+<div id="now">
+  <div id="playlist-name">—</div>
+  <div id="song-name">—</div>
+</div>
+
+<img id="thumb" alt="current slide">
+<div id="slide">—</div>
+<div id="next"><b>Next</b><span>—</span></div>
+
+<!-- Browses the playlist without going live: picking a song is still a
+     deliberate tap on a group chip. Purely local, no API call. -->
+<div class="row">
+  <!-- Solid triangles, to match the weight of the slide row's arrows. -->
+  <button onclick="songStep(-1)">▲ Prev song</button>
+  <button onclick="songStep(1)">▼ Next song</button>
+</div>
+
+<div class="row">
+  <!-- "active" is the presentation on screen, where /v1/trigger/* follows the
+       playlist cursor instead and mis-fires after jumping songs. Trade-off:
+       these stay inside the song and will not cross into the next one. -->
+  <button class="big" onclick="go('/v1/presentation/active/previous/trigger')">◀ Prev</button>
+  <button class="big" onclick="go('/v1/presentation/active/next/trigger')">Next ▶</button>
+</div>
+
+<!-- Clearing blanks the congregation's screen, so it takes a second tap. -->
+<div class="row">
+  <button class="danger" onclick="arm(this, '/v1/clear/layer/slide')">Clear Slide</button>
+  <button class="danger" onclick="arm(this, '/v1/clear/layer/media')">Clear Media</button>
+</div>
+<div class="row">
+  <button onclick="go('/v1/transport/presentation/play')">Play</button>
+  <button onclick="go('/v1/transport/presentation/pause')">Pause</button>
+</div>
+
+<div id="groups"></div>
+<div id="slides"></div>
+
+<details>
+  <summary>Songs in playlist</summary>
+  <div id="songs"></div>
+</details>
+
+<div class="row">
+  <button class="minor" onclick="disconnect()">Disconnect</button>
+  <button class="minor danger" onclick="arm(this, forgetConn)">Forget connection</button>
+</div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const err = $('#err');
+
+// Connection settings live in the browser, so a refresh does not lose them.
+// localStorage, not sessionStorage: surviving a refresh is the whole point.
+const KEY = 'propres-remote.conn';
+let conn = null;
+try { conn = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {}
+
+// Empty while disconnected: Forget clears conn, and a dereference here would
+// throw instead of leaving the request unsent.
+const base = () => (conn ? 'http://' + conn.host + ':' + conn.port : '');
+const ppHeaders = () => (conn?.auth ? { authorization: 'Basic ' + conn.auth } : {});
+
+const api = (p, opt = {}) =>
+  fetch(base() + p, { ...opt, targetAddressSpace: 'local',
+                      headers: { ...ppHeaders(), ...(opt.headers || {}) } });
+
+// Two-tap guard for actions that cannot be undone from the back of a dark hall:
+// the first tap arms the button, the second runs it. Arming expires so a stray
+// tap during the service never leaves a live control primed.
+let armed = null;
+function arm(btn, action) {
+  if (armed?.btn === btn) return void disarm(true, action);
+  disarm(false);
+  const was = btn.textContent;
+  armed = { btn, was, timer: setTimeout(() => disarm(false), 3000) };
+  btn.textContent = 'Tap again';
+  btn.classList.add('armed');
+}
+
+function disarm(run, action) {
+  if (!armed) return;
+  clearTimeout(armed.timer);
+  armed.btn.textContent = armed.was;
+  armed.btn.classList.remove('armed');
+  armed = null;
+  if (run) typeof action === 'function' ? action() : go(action);
+}
+
+async function go(path) {
+  err.textContent = '';
+  try {
+    const r = await api(path);
+    if (!r.ok) err.textContent = path + ' -> HTTP ' + r.status;
+  } catch (e) { err.textContent = e.message; }
+}
+
+// A group with no colour set comes back as rgba(1,1,1,0) — white with alpha 0.
+// Dropping the alpha painted the chip solid white and hid its white label, so
+// fall back to the neutral button colour instead.
+const rgb = (c) =>
+  !c || c.alpha === 0 ? '#3a3a3a'
+                      : `rgb(${c.red*255|0},${c.green*255|0},${c.blue*255|0})`;
+
+// ProPresenter's palette runs dark (Verse 1-6 are all blues), but Intro/Ending
+// and custom groups can be light enough to swallow white text.
+const ink = (c) =>
+  !c || c.alpha === 0 ? '#eee'
+    : (0.2126*c.red + 0.7152*c.green + 0.0722*c.blue) > 0.55 ? '#111' : '#fff';
+
+/* ---- current song structure: group chips + slide grid ---- */
+let songUuid = '';
+let slideIndex = -1;
+let songSlides = [];
+
+async function loadSong(uuid) {
+  if (uuid === songUuid) return;
+  songUuid = uuid;
+  const groups = $('#groups'), slides = $('#slides');
+  groups.replaceChildren();
+  slides.replaceChildren();
+  songSlides = [];
+  if (!uuid) return;
+
+  const d = await api('/v1/presentation/' + uuid).then((r) => r.json());
+  let i = 0;
+  for (const g of d.presentation?.groups || []) {
+    const first = i;
+    const gb = document.createElement('button');
+    gb.style.background = rgb(g.color);
+    gb.style.color = ink(g.color);
+    gb.dataset.first = first;
+    gb.dataset.last = first + g.slides.length - 1;
+    // Colour alone cannot separate Verse 1-6 (all blues) or Chorus 1-4, so each
+    // chip carries its slide count and, once playing, its progress.
+    gb.append(g.name, Object.assign(document.createElement('i'), {
+      textContent: ' ' + g.slides.length,
+    }));
+    // Address the song by uuid: a previewed song is not the active one yet, so
+    // an active-relative trigger would fire on whatever is still on screen.
+    gb.onclick = () => go('/v1/presentation/' + uuid + '/group/' +
+                          encodeURIComponent(g.name) + '/trigger');
+    groups.append(gb);
+
+    for (const s of g.slides) {
+      const idx = i++;
+      songSlides.push(s.text.trim());
+      const sb = document.createElement('button');
+      sb.textContent = s.text.split('\n')[0] || g.name;
+      sb.style.borderLeftColor = rgb(g.color);
+      sb.dataset.index = idx;
+      sb.dataset.pos = (idx - first + 1) + '/' + g.slides.length;
+      sb.onclick = () => go('/v1/presentation/' + uuid + '/' + idx + '/trigger');
+      slides.append(sb);
+    }
+  }
+  markSlide();
+}
+
+function markSlide() {
+  for (const b of $('#slides').children)
+    b.classList.toggle('on', Number(b.dataset.index) === slideIndex);
+
+  // The whole point: show how far through a group the current slide is, so the
+  // operator knows whether the last slide of Verse 1 has gone by.
+  for (const b of $('#groups').children) {
+    const first = Number(b.dataset.first), last = Number(b.dataset.last);
+    const n = last - first + 1;
+    const here = slideIndex >= first && slideIndex <= last;
+    b.classList.toggle('on', here);
+    b.classList.toggle('done', slideIndex > last);
+    b.querySelector('i').textContent =
+      here ? ' ' + (slideIndex - first + 1) + '/' + n : ' ' + n;
+  }
+}
+
+/* ---- playlist songs ---- */
+let playlistUuid = '';
+
+async function loadPlaylist(uuid) {
+  if (uuid === playlistUuid) return;
+  playlistUuid = uuid;
+  const songs = $('#songs');
+  songs.replaceChildren();
+  if (!uuid) return;
+
+  const d = await api('/v1/playlist/' + uuid).then((r) => r.json());
+  for (const it of d.items || []) {
+    if (it.is_hidden) continue;
+    const b = document.createElement('button');
+    b.textContent = it.id.name;
+    b.dataset.uuid = it.id.uuid;
+    // Load the song into the remote only — do not put it on screen. The
+    // operator picks the starting verse with a group chip, so going live is
+    // always a deliberate second tap.
+    b.onclick = () => { preview(it.id.uuid); };
+    songs.append(b);
+  }
+  markSong();
+}
+
+function markSong() {
+  for (const b of $('#songs').children)
+    b.classList.toggle('on', b.dataset.uuid === songUuid);
+}
+
+// Step the preview through the playlist without touching ProPresenter. The
+// song list is already loaded here, so this needs no API call at all — and
+// notably not /v1/presentation/next/focus, whose focus endpoints once pulled
+// ProPresenter out of the playlist and into the library.
+function songStep(delta) {
+  const list = [...$('#songs').children];
+  const at = list.findIndex((b) => b.dataset.uuid === songUuid);
+  const to = list[(at < 0 ? 0 : at + delta)];
+  if (to) { preview(to.dataset.uuid); to.scrollIntoView({ block: 'nearest' }); }
+}
+
+/* ---- live updates ---- */
+const thumb = $('#thumb');
+let thumbKey = '';
+let slideUuid = '';
+let slideId = '';
+let slideText = '';
+let cleared = false;
+
+// Editing a slide makes ProPresenter 404 its thumbnail until the new one is
+// rendered. Preload off-screen and only swap on success, so a failed fetch
+// keeps the previous image instead of blanking to alt text.
+function showThumb(url, tries = 6) {
+  const img = new Image();
+  img.onload = () => { thumb.src = url; };
+  img.onerror = () => { if (tries) setTimeout(() => showThumb(url, tries - 1), 500); };
+  img.src = url;
+}
+
+function refreshThumb() {
+  if (!slideUuid || slideIndex < 0) return;
+  if (cleared) return;  // thumbnail is hidden while cleared, don't refetch it
+  const key = slideUuid + '/' + slideIndex + '/' + slideId;
+  if (key === thumbKey) return;
+  const sameSlot = thumbKey.startsWith(slideUuid + '/' + slideIndex + '/');
+  thumbKey = key;
+  if (sameSlot) { songUuid = ''; loadSong(slideUuid).then(markSong); }
+  showThumb(base() + '/v1/presentation/' + slideUuid + '/thumbnail/' + slideIndex +
+            '?quality=400&t=' + Date.now());
+}
+
+// status/slide and presentation/slide_index are separate subscriptions, and the
+// index frame does not reliably arrive when the operator advances from
+// ProPresenter itself. Pull the index whenever the slide identity changes.
+async function syncIndex() {
+  try {
+    const d = await api('/v1/presentation/slide_index').then((r) => r.json());
+    applyIndex(d);
+  } catch { /* stream will retry on the next frame */ }
+}
+
+// ProPresenter reports an unknown slide position as 0xFFFFFFFF (unsigned -1),
+// which is positive and would build a thumbnail URL that always 404s.
+const UNKNOWN_INDEX = 0xffffffff;
+
+// Loading a song into the remote without putting it on screen. While a preview
+// is held, live updates must not pull the grid back to the song on screen.
+let previewUuid = '';
+
+function preview(uuid) {
+  previewUuid = uuid;
+  document.body.classList.add('preview');
+  loadSong(uuid).then(() => {
+    slideIndex = -1;
+    markSlide();
+    markSong();
+    showNext();
+    $('#song-name').textContent =
+      [...$('#songs').children].find((b) => b.dataset.uuid === uuid)?.textContent || '—';
+  });
+}
+
+function applyIndex(d) {
+  const p = d.presentation_index;
+  if (!p) return;
+  slideUuid = p.presentation_id.uuid;
+  // A preview is dropped as soon as the previewed song is the one on screen.
+  if (previewUuid && previewUuid !== slideUuid) return;
+  previewUuid = '';
+  document.body.classList.remove('preview');
+  // playlist/active.item lags a frame behind when jumping between songs, so the
+  // title comes from the index frame, which names the presentation accurately.
+  if (p.presentation_id.name) $('#song-name').textContent = p.presentation_id.name;
+  const known = p.index >= 0 && p.index < UNKNOWN_INDEX;
+  loadSong(slideUuid).then(() => {
+    // While cleared there is no current text to match on, so keep the standing
+    // slide marked rather than letting indexOf('') wipe the highlight.
+    if (known) slideIndex = p.index;
+    else if (slideText) slideIndex = songSlides.indexOf(slideText);
+    markSlide();
+    markSong();
+    // slideIndex only lands here, after the song is loaded. Recompute the next
+    // line now: onSlide ran with the previous index, so its value is stale.
+    showNext();
+    refreshThumb();
+  });
+}
+
+// Prev/Next act on the active presentation, so the playlist cursor's idea of
+// "next" no longer matches them: derive it from the song on screen. At the last
+// slide there is no next one, and the reported value would be the next song's
+// first slide, which Next will not reach. Fall back only while the index is
+// unknown.
+let reportedNext = '';
+
+function showNext() {
+  const local = slideIndex >= 0 ? songSlides[slideIndex + 1] || '' : reportedNext;
+  $('#next span').textContent = local.trim() || '—';
+}
+
+function onSlide(d) {
+  slideText = (d.current?.text || '').trim();
+  $('#slide').textContent = slideText || '—';
+  reportedNext = d.next?.text || '';
+  showNext();
+  const id = d.current?.uuid || slideText;
+  if (id === slideId) return;
+  slideId = id;
+  syncIndex();
+}
+
+const onIndex = applyIndex;
+
+function onPlaylist(d) {
+  const p = d.presentation;
+  // Clearing the slide makes ProPresenter report playlist: null. Keep the last
+  // known playlist and its label on screen so the operator can still jump to
+  // another song while cleared; only an actual switch replaces it.
+  if (!p?.playlist?.uuid) return;
+  $('#playlist-name').textContent = p.playlist.name || '—';
+  loadPlaylist(p.playlist.uuid);
+}
+
+// status/slide also reports an empty current text mid-song-change, so it cannot
+// tell "cleared" from "switching". status/layers reports the slide layer itself.
+function onLayers(d) {
+  const was = cleared;
+  cleared = !d.slide;
+  document.body.classList.toggle('cleared', cleared);
+  // Refreshes are skipped while cleared, so on restore the cached key may match
+  // a slide that has since moved on. Drop it to force one fetch.
+  if (was && !cleared) { thumbKey = ''; refreshThumb(); }
+}
+
+const handlers = {
+  'status/slide': onSlide,
+  'status/layers': onLayers,
+  'presentation/slide_index': onIndex,
+  'playlist/active': onPlaylist,
+};
+
+// ProPresenter streams pretty-printed JSON objects back to back, so split on
+// brace depth rather than newlines.
+function* objects(buf) {
+  let depth = 0, start = -1, str = false, esc = false;
+  for (let i = 0; i < buf.length; i++) {
+    const c = buf[i];
+    if (str) {
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') str = false;
+      continue;
+    }
+    if (c === '"') str = true;
+    else if (c === '{') { if (depth++ === 0) start = i; }
+    else if (c === '}' && --depth === 0) { yield [buf.slice(start, i + 1), i + 1]; }
+  }
+}
+
+async function stream() {
+  controller = new AbortController();
+  const r = await api('/v1/status/updates', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(Object.keys(handlers)),
+    signal: controller.signal,
+  });
+  $('#live').textContent = 'live';
+  $('#live').className = 'up';
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let cut = 0;
+    for (const [text, end] of objects(buf)) {
+      cut = end;
+      try {
+        const msg = JSON.parse(text);
+        handlers[msg.url]?.(msg.data);
+      } catch { /* skip malformed frame */ }
+    }
+    buf = buf.slice(cut);
+  }
+}
+
+// Disconnect flips `running` and aborts the in-flight request, so the loop
+// stops instead of reconnecting behind the setup form.
+let running = false;
+let controller = null;
+
+async function run() {
+  while (running) {
+    // An abort is a deliberate disconnect, not a fault worth showing.
+    try { await stream(); }
+    catch (e) { if (running && e.name !== 'AbortError') err.textContent = e.message; }
+    if (!running) break;
+    $('#live').textContent = 'reconnecting…';
+    $('#live').className = 'down';
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  running = false;
+}
+
+/* ---- connection setup ---- */
+function saveConn() {
+  const host = $('#c-host').value.trim();
+  const port = Number($('#c-port').value.trim());
+  const user = $('#c-user').value;
+  const pass = $('#c-pass').value;
+  if (!host) return void ($('#setup-err').textContent = 'IP address is required.');
+  if (!(port > 0 && port < 65536))
+    return void ($('#setup-err').textContent = 'Port must be between 1 and 65535.');
+
+  // The vendor API documents no authentication at all, so Basic is a guess that
+  // costs nothing when the fields are left empty.
+  conn = { host, port, auth: user || pass ? btoa(user + ':' + pass) : '' };
+  try { localStorage.setItem(KEY, JSON.stringify(conn)); } catch {}
+  start();
+}
+
+// Stop streaming and show the form again, keeping the saved settings so
+// reconnecting is one tap.
+function disconnect() {
+  running = false;
+  controller?.abort();
+  $('#live').textContent = 'not connected';
+  $('#live').className = 'down';
+  openSetup();
+}
+
+// Same, but also drops the saved settings, so the next visit starts blank.
+function forgetConn() {
+  try { localStorage.removeItem(KEY); } catch {}
+  conn = null;
+  disconnect();
+  for (const id of ['#c-user', '#c-pass']) $(id).value = '';
+}
+
+function openSetup() {
+  $('#setup-wrap').hidden = false;
+  $('#setup-err').textContent = '';
+  if (conn?.host) { $('#c-host').value = conn.host; $('#c-port').value = conn.port; }
+  else $('#c-port').value ||= '56386';
+}
+
+function start() {
+  // The control page stays mounted underneath; only the overlay goes away.
+  $('#setup-wrap').hidden = true;
+  $('#live').textContent = 'connecting…';
+  if (running) return;      // already streaming; a re-save just swaps `conn`
+  running = true;
+  run();
+}
+
+// WebKit has no Local Network Access permission and blocks the request as
+// mixed content, so warn before the operator tries it rather than after.
+if (location.protocol === 'https:' &&
+    !('targetAddressSpace' in Request.prototype) &&
+    $('#lan-note')) $('#lan-note').hidden = false;
+
+if (conn?.host) start();
+else openSetup();
+</script>
+</body>
+</html>
