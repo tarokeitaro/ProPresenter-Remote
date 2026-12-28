@@ -77,9 +77,40 @@
   #live { font-size:.75rem; color:#8a8a8a; white-space:nowrap; }
   #live.up { color:#3d6; }
   #live.down { color:#f90; }
-  /* The wrapper is a single grid child, so it must carry the body's own gap or
-     every control inside it collapses together. */
-  #remote { display:grid; gap:12px; }
+  /* The panes are columns only where two fit. Narrower than that they dissolve
+     and every control becomes a body grid child again, keeping the phone's
+     order and the body's own gap. */
+  #remote, .pane, .controls { display:contents; }
+  /* Last on a phone, where the chips must stay next to the slide grid they
+     drive; inside the left pane this has nothing to reorder. */
+  .late { order:1; }
+
+  /* Landscape tablet: still one column, but wide enough to stop stretching the
+     phone's type and tap targets across the screen. */
+  @media (min-width:700px) {
+    body { max-width:720px; }
+    .big { padding:26px; }
+  }
+  /* Wide and tall enough to watch and control at once: the slide being read on
+     the left, the chips and lyrics that choose it on the right, each scrolling
+     on its own so a long song never pushes the thumbnail off screen. */
+  @media (min-width:1000px) and (min-height:560px) {
+    body { max-width:1200px; }
+    #remote { display:grid; grid-template-columns:minmax(0,5fr) minmax(0,6fr);
+              gap:20px; align-items:start; }
+    .pane { display:grid; gap:12px; align-content:start; min-width:0;
+            position:sticky; top:16px; max-height:calc(100dvh - 32px);
+            overflow-y:auto; scrollbar-gutter:stable;
+            /* The focus ring and the preview outline both sit outside their
+               element, so a scroll container flush with them clips both. */
+            padding:8px; margin:-8px; }
+    /* The buttons stay put while the lyric grid under them scrolls, so the
+       operator never has to scroll back up to reach Next. */
+    /* Padded at the top only. A bottom pad would stretch the opaque background
+       into the gap below, where the preview outline around the chips sits. */
+    .controls { display:grid; gap:12px; position:sticky; top:-8px; z-index:1;
+                background:#111; padding:8px 0 0; margin:-8px 0 0; }
+  }
 
   /* The setup form sits over the control page rather than above it in the
      flow, so the layout underneath never changes. */
@@ -154,6 +185,7 @@
 </div>
 
 <div id="remote">
+<div class="pane">
 
 <div id="now">
   <div id="playlist-name">—</div>
@@ -163,6 +195,23 @@
 <img id="thumb" alt="current slide">
 <div id="slide">—</div>
 <div id="next"><b>Next</b><span>—</span></div>
+
+<details class="late">
+  <summary>Songs in playlist</summary>
+  <div id="songs"></div>
+</details>
+
+<div class="row late">
+  <button class="minor" onclick="disconnect()">Disconnect</button>
+  <button class="minor danger" onclick="arm(this, forgetConn)">Forget connection</button>
+</div>
+</div>
+
+<div class="pane">
+
+<!-- Sticky on a wide screen: the lyric grid below is the long part, and the
+     buttons are useless if browsing it scrolls them away. -->
+<div class="controls">
 
 <!-- Browses the playlist without going live: picking a song is still a
      deliberate tap on a group chip. Purely local, no API call. -->
@@ -190,17 +239,10 @@
   <button onclick="go('/v1/transport/presentation/pause')">Pause</button>
 </div>
 
+</div>
+
 <div id="groups"></div>
 <div id="slides"></div>
-
-<details>
-  <summary>Songs in playlist</summary>
-  <div id="songs"></div>
-</details>
-
-<div class="row">
-  <button class="minor" onclick="disconnect()">Disconnect</button>
-  <button class="minor danger" onclick="arm(this, forgetConn)">Forget connection</button>
 </div>
 </div>
 

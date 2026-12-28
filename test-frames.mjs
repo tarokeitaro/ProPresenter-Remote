@@ -426,16 +426,16 @@ assert.ok(!/localStorage[^\n]*pass/.test(conn),
 // so every branch is exercised rather than pattern-matched.
 // indexOf returns -1 for a missing needle, and -1 is less than any index, so
 // an ordering assertion has to prove both ends exist before comparing them.
-const inOrder = (first, second, msg) => {
-  const a = conn.indexOf(first);
-  const b = conn.indexOf(second);
+const inOrder = (src, first, second, msg) => {
+  const a = src.indexOf(first);
+  const b = src.indexOf(second);
   assert.notEqual(a, -1, msg + ' (missing: ' + first + ')');
   assert.notEqual(b, -1, msg + ' (missing: ' + second + ')');
   assert.ok(a < b, msg);
 };
-inOrder('await probe(c)', 'conn = c;',
+inOrder(conn, 'await probe(c)', 'conn = c;',
   'saveConn() commits the connection only after the probe succeeds');
-inOrder('function start()', 'probe(conn).then(start',
+inOrder(conn, 'function start()', 'probe(conn).then(start',
   'a saved connection is re-checked at load, not trusted');
 assert.ok(!/^\s*if \(conn\?\.host\) start\(\);/m.test(conn),
   'load never calls start() directly on a stale saved connection');
@@ -503,9 +503,61 @@ hdr.s.close();
 // overlays it. An earlier version wrapped the controls in a plain <div>, which
 // became a single grid child of <body> and collapsed every gap inside it.
 const ov = readFileSync(new URL('./docs/index.html', import.meta.url), 'utf8');
-assert.ok(/#remote \{ display:grid; gap:12px; \}/.test(ov),
-  'the wrapper carries the gap the body grid used to provide');
+// display:contents dissolves the wrappers so the controls are body grid
+// children again; anything else (block, flex without a gap) collapses them.
+assert.ok(/#remote, \.pane, \.controls \{ display:contents; \}/.test(ov),
+  'the wrappers dissolve so the body grid keeps spacing the controls');
+for (const sel of ['.pane', '.controls'])
+  assert.ok(new RegExp('\\' + sel + ' \\{ display:grid; gap:\\d+px').test(ov),
+    'carries its own gap once it stops being display:contents: ' + sel);
 assert.ok(/#setup-wrap \{ position:fixed/.test(ov), 'the form overlays the page');
+
+// --- two-pane layout -------------------------------------------------------
+// On a phone the controls read top to bottom in one column; on a wide screen
+// the chips move beside the slide being read. Both orders come from the same
+// markup, so the DOM order and the `order` override have to agree.
+// Splitting beats a non-greedy match here: the panes hold nested <div>s, so
+// the first closing tag is never the pane's own.
+const panes = ov.slice(ov.indexOf('<div id="remote">'), ov.indexOf('<script>'))
+  .split('<div class="pane">').slice(1);
+assert.equal(panes.length, 2, 'the control page splits into exactly two panes');
+// Left pane is what the operator reads, right pane is what they touch, so the
+// controls sit beside the chips they work with rather than across the screen.
+for (const [id, pane] of [['thumb', 0], ['slide', 0], ['next', 0], ['songs', 0],
+                          ['groups', 1], ['slides', 1]])
+  assert.ok(panes[pane].includes('id="' + id + '"'),
+    '#' + id + ' belongs to pane ' + (pane + 1));
+for (const action of ['previous/trigger', 'next/trigger', 'clear/layer/slide',
+                      'transport/presentation/play', 'songStep(1)'])
+  assert.ok(panes[1].includes(action) && !panes[0].includes(action),
+    'the control is in the right-hand pane only: ' + action);
+// The panes dissolve on a phone, so DOM order alone would put the playlist and
+// Disconnect above the buttons. order:1 drops them back to the bottom.
+for (const tag of ['<details class="late">', '<div class="row late">'])
+  assert.ok(ov.includes(tag), 'kept last on a phone: ' + tag);
+assert.ok(/\.late \{ order:1; \}/.test(ov), 'the phone order is restored by order:1');
+assert.ok(!/class="[^"]*\blate\b/.test(panes[1]),
+  'nothing in the right pane is reordered, where order:1 has no phone stack to fix');
+assert.ok(/@media \(min-width:1000px\) and \(min-height:560px\)/.test(ov),
+  'two panes need width and height, or a short landscape phone gets them too');
+assert.ok(/max-height:calc\(100dvh - 32px\);\s*\n?\s*overflow-y:auto/.test(ov),
+  'each pane scrolls on its own');
+assert.ok(!/100vh/.test(ov), 'dvh, not vh: mobile browser chrome overflows vh');
+// The lyric grid is the long part of the right pane, so without this the
+// buttons scroll away exactly when a long song makes them needed.
+assert.ok(/\.controls \{ display:grid;[^}]*position:sticky/.test(ov),
+  'the buttons stay put while the lyric grid scrolls under them');
+assert.ok(/\.controls \{[^}]*background:#111/.test(ov),
+  'the sticky buttons are opaque, or the chips show through them');
+// The preview outline sits 8px above #groups (6px offset plus 2px stroke) in a
+// 12px gap. An opaque sticky background padded at the bottom reaches into that
+// gap and, carrying z-index:1, paints over the outline.
+assert.ok(/\.controls \{[^}]*padding:8px 0 0;[^}]*margin:-8px 0 0;/.test(ov),
+  'the sticky background stops at the gap, clear of the preview outline');
+assert.ok(/#groups \{ outline:2px dashed #f90; outline-offset:6px/.test(ov),
+  'the preview outline is the 8px the padding above was measured against');
+inOrder(ov, '<div class="controls">', '<div id="groups">',
+  'the buttons sit above the chips they drive');
 assert.ok(/<div id="remote">/.test(ov) && !/<div id="remote" hidden>/.test(ov),
   'the control page is always mounted, never hidden');
 assert.ok(/<div id="setup-wrap" hidden>/.test(ov), 'the overlay starts hidden');
@@ -732,10 +784,12 @@ assert.equal(warn('https:', true), false, 'hosted page on Chromium stays quiet')
 assert.equal(warn('file:', false), false, 'a local file never warns');
 assert.equal(warn('http:', false), false, 'plain http has no mixed-content block');
 
-// Layout: the song list sits after the transport row.
+// Phone layout: the song list sits after the transport row. The two panes put
+// them in different wrappers, so DOM order no longer shows this; order:1 does,
+// and the pane assertions above fix which wrapper each one is in.
 const html = readFileSync(new URL('./docs/index.html', import.meta.url), 'utf8');
-assert.ok(html.indexOf('transport/presentation/pause') < html.indexOf('Songs in playlist'),
-  'song list must come after the Play/Pause row');
+assert.ok(/<details class="late">\s*\n\s*<summary>Songs in playlist/.test(html),
+  'song list must come after the Play/Pause row on a phone');
 assert.ok(/body\.cleared #slides button\.on \{ outline-color:#f90/.test(html),
   'cleared highlight must be amber');
 
